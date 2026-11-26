@@ -1154,12 +1154,14 @@ class ControlPD:
         self.termino_i = 0.0
         self.modo_giro = "normal"
 
-    def calcular(self, error, ahora, base=None, angulo=0.0, max_cambio=None):
+    def calcular(self, error, ahora, base=None, angulo=0.0, max_cambio=None, max_dif=None):
         """
         base: velocidad base distinta a velocidad_base (ej. velocidad_sin_linea).
         angulo: ángulo de la recta de la guía (rad), solo en LINEA / LINEA-PRED.
         max_cambio: límite de cambio de la diferencia por cálculo distinto a
             max_cambio_por_cuadro (avance por pasos: avance.max_cambio_por_paso).
+        max_dif: límite de la diferencia en modo "normal" distinto a max_diferencia_ruedas
+            (avance por pasos: avance.max_dif_pasos).
         """
         cfg = self.cfg
         alpha = float(np.clip(cfg.get("suavizado_error", 1.0), 0.01, 1.0))
@@ -1202,7 +1204,7 @@ class ControlPD:
             max_dif = float(cfg.get("max_diferencia_giro_cerrado", 160))
         else:
             self.modo_giro = "normal"
-            max_dif = float(cfg.get("max_diferencia_ruedas", 1000))
+            max_dif = float(cfg.get("max_diferencia_ruedas", 1000) if max_dif is None else max_dif)
         if max_cambio is None:
             max_cambio = cfg.get("max_cambio_por_cuadro", 1000)
         max_cambio = float(max_cambio)

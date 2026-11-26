@@ -282,7 +282,18 @@
     "max_cambio_por_paso": 100,
     "max_espera_cuadro_s": 0.6,
     "pasos_antes_de_girar": 2,
-    "pasos_antes_de_alto": 0
+    "pasos_antes_de_alto": 0,
+    "max_dif_pasos": 160,
+    "umbral_giro_cerrado_pasos": 0.45,
+    "extra_exterior_cerrado": 40,
+    "vel_interior_cerrado": 0,
+    "umbral_pivote_pasos": 0.7,
+    "vel_exterior_pivote": 170,
+    "vel_interior_pivote": -100,
+    "t_paso_giro_s": 0.15,
+    "max_pasos_giro": 10,
+    "min_pasos_giro": 2,
+    "error_fin_giro": 0.4
   },
   "busqueda_en_curva": {
     "activado": true,
