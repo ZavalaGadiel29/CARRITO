@@ -329,7 +329,10 @@ def main():
                 decision = dataclasses.replace(
                     decision, motivo=f"Cuadro vacio (brillo {brillo:.0f}): repito el ultimo comando")
             else:
+                # Cuadro tomado durante un PASO: el agente solo lo usa para seguridad
+                agente.solo_seguridad = pasos is not None and pasos.fase == FASE_PASO
                 decision = agente.decidir(p)
+                agente.solo_seguridad = False
                 # con --sin-motores no sale nada por UDP
                 if pasos is None:
                     cliente.establecer_comando(decision.comando)
@@ -402,6 +405,8 @@ def main():
                     "comando": str(decision_vista.comando),
                     "comando_enviado": str(enviado),
                     "fase": fase_avance,
+                    "busqueda": "si" if agente.buscando else "no",
+                    "pasos_para_giro": "" if agente.pasos_giro_restantes is None else agente.pasos_giro_restantes,
                     "accion_nube": decision_vista.accion_nube,
                     "modo": decision_vista.modo,
                     "motivo": decision_vista.motivo,

@@ -130,7 +130,9 @@ class AvancePorPasos:
         self.fase = FASE_PASO
         self.comando_paso = comando
         self.inicio_paso = ahora
-        self.cliente.pulso(comando, self.t_paso)
+        # La búsqueda en curva usa pasos más cortos (decision.duracion_paso)
+        duracion = getattr(decision, "duracion_paso", None)
+        self.cliente.pulso(comando, self.t_paso if duracion is None else float(duracion))
 
     def revisar_seguridad(self, decision, ahora):
         """En PASO: si la decisión de este cuadro es DETENER, el paso se corta ya."""

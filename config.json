@@ -280,7 +280,20 @@
     "t_paso_s": 0.25,
     "vel_paso": 160,
     "max_cambio_por_paso": 100,
-    "max_espera_cuadro_s": 0.6
+    "max_espera_cuadro_s": 0.6,
+    "pasos_antes_de_girar": 2,
+    "pasos_antes_de_alto": 0
+  },
+  "busqueda_en_curva": {
+    "activado": true,
+    "umbral_error": 0.3,
+    "umbral_angulo": 0.4,
+    "pasos_memoria": 3,
+    "t_paso_busqueda_s": 0.12,
+    "max_pasos_busqueda": 8,
+    "rueda_interior": -120,
+    "rueda_exterior": 150,
+    "cuadros_para_recuperar": 2
   },
   "velocidades": {
     "AVANZAR": 160,
