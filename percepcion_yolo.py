@@ -186,6 +186,7 @@ class DetectorSenales:
         self.conf_senal = float(cfg_senales["confianza"])
         self.conf_peaton = float(cfg_senales.get("confianza_peaton", self.conf_senal))
         self.detecta_peaton = False
+        self.descartadas = []          # señales filtradas en el último cuadro (para la pantalla)
 
         rutas = [cfg_senales["modelo"]]
         respaldo = cfg_senales.get("modelo_respaldo")
@@ -227,12 +228,54 @@ class DetectorSenales:
     def ms_promedio(self):
         return self._modelo.ms_promedio if self._modelo else None
 
+    def motivo_descarte(self, d, alto_imagen):
+        """
+        Filtros contra señales falsas (p. ej. una columna del salón vista como "alto").
+        Devuelve "" si la señal es válida, o el motivo: "conf baja", "fondo" o "forma".
+        config.json -> senales:
+          conf_min_por_clase    confianza mínima de cada señal (alto 0.75, las demás 0.6)
+          y_min_base_senal      el borde inferior debe estar debajo de esta fracción del alto
+                                (0.35); más arriba es algo lejano del fondo
+          margen_borde_superior_px  recuadro que toca el borde de arriba (columna, pared) = fondo
+          max_relacion_alto_ancho   alto/ancho mayor (2.0) = alto y delgado, no es señal
+        """
+        c = self.cfg
+        minimo = float(c.get("conf_min_por_clase", {}).get(d.clase, self.conf_senal))
+        if d.confianza < minimo:
+            return f"conf baja {d.confianza:.2f}<{minimo:.2f}"
+        x1, y1, x2, y2 = d.caja
+        alto_imagen = float(alto_imagen) if alto_imagen else 1.0
+        y_min = float(c.get("y_min_base_senal", 0.0))
+        if y2 / alto_imagen < y_min:
+            return f"fondo (base {y2 / alto_imagen:.2f}<{y_min:.2f})"
+        if y1 <= float(c.get("margen_borde_superior_px", 2)):
+            return "fondo (toca el borde superior)"
+        relacion = (y2 - y1) / max(1.0, float(x2 - x1))
+        max_rel = float(c.get("max_relacion_alto_ancho", 9e9))
+        if relacion > max_rel:
+            return f"forma (alto/ancho {relacion:.1f}>{max_rel:.1f})"
+        return ""
+
     def procesar(self, cuadro):
-        """Devuelve (detecciones, se_ejecuto): señales (TIPO_SENAL) y peatones (TIPO_PEATON)."""
+        """
+        Devuelve (detecciones, se_ejecuto): señales (TIPO_SENAL) y peatones (TIPO_PEATON).
+        Las señales que no pasan motivo_descarte() quedan en self.descartadas (con
+        motivo_ignorado) solo para dibujarlas en gris; no llegan a la decisión.
+        """
+        self.descartadas = []
         if not self.disponible:
             return [], False
         detecciones, ejecutado = self._modelo.procesar(cuadro)
         # YOLO corrió con la confianza más baja de las dos; cada tipo se filtra con la suya
         detecciones = [d for d in detecciones
                        if d.confianza >= (self.conf_peaton if d.tipo == TIPO_PEATON else self.conf_senal)]
-        return detecciones, ejecutado
+        validas = []
+        alto_imagen = cuadro.shape[0] if cuadro is not None else 0
+        for d in detecciones:
+            motivo = "" if d.tipo == TIPO_PEATON else self.motivo_descarte(d, alto_imagen)
+            if motivo:
+                d.motivo_ignorado = motivo
+                self.descartadas.append(d)
+            else:
+                validas.append(d)
+        return validas, ejecutado

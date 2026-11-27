@@ -242,6 +242,7 @@ def main():
             brillo = nitidez = 0.0
             obstaculos = ResultadoObstaculos()
             todas_detecciones = []     # incluye las "fuera de pista" (solo para dibujar)
+            senales_descartadas = []   # señales que no pasaron el filtro (gris en pantalla)
             yolo_ejecutado = False
             if agente.pedir_reinicio_carril:
                 detector_carril.reiniciar()
@@ -271,6 +272,7 @@ def main():
             if p.video_ok and not cuadro_vacio and decidir_ahora:
                 t0 = time.perf_counter()
                 del_modelo, p.senales_ejecutado = senales.procesar(cuadro)
+                senales_descartadas = list(senales.descartadas)   # filtro de señales falsas (solo pantalla)
                 # 'peaton' del modelo propio NO es señal: va aparte (regla de peatón)
                 p.senales = [d for d in del_modelo if d.tipo != TIPO_PEATON]
                 peatones_modelo = [d for d in del_modelo if d.tipo == TIPO_PEATON]
@@ -373,6 +375,7 @@ def main():
 
             datos = DatosPantalla(
                 decision=decision_vista, detecciones=todas_detecciones, senales=p.senales,
+                senales_descartadas=senales_descartadas,
                 senal_vista=agente.senal_vista, senal_confirmada=agente.senal_confirmada,
                 modelo_senales=senales.mensaje, modelo_senales_ok=senales.disponible,
                 carril=p.carril, obstaculos=obstaculos, zonas_ocupadas=agente.zonas_ocupadas,

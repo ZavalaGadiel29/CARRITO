@@ -116,6 +116,7 @@ class DatosPantalla:
     decision: object = None                 # decision.Decision
     detecciones: list = field(default_factory=list)
     senales: list = field(default_factory=list)
+    senales_descartadas: list = field(default_factory=list)   # filtro de señales falsas (en gris)
     senal_vista: object = None              # Deteccion o None
     senal_confirmada: object = None         # (clase, conf) o None
     modelo_senales: str = ""                # mensaje del detector de señales
@@ -254,9 +255,14 @@ class Interfaz:
             poner_texto(vista, zona, xc - 25, 22, 0.55, ROJO if ocupada else BLANCO, 2)
 
         # Cajas de YOLO: personas (COCO) y señales (best.pt)
-        for d in list(datos.detecciones) + list(datos.senales):
+        for d in list(datos.detecciones) + list(datos.senales) + list(datos.senales_descartadas):
             x1, y1, x2, y2 = (v * e for v in d.caja)
-            if d.tipo == "senal":
+            if d.tipo == "senal" and getattr(d, "motivo_ignorado", ""):
+                # Señal descartada por el filtro (conf baja / fondo / forma): no cuenta
+                color = GRIS
+                grosor = 1
+                etiqueta = f"{d.clase} {d.confianza:.0%} {d.motivo_ignorado}"
+            elif d.tipo == "senal":
                 # alto del recuadro vs. umbral: "CERCA" = ya puede activarse
                 cerca = d.alto_rel > datos.altura_activacion
                 color = COLOR_SENAL.get(d.clase, MORADO)

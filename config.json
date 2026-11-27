@@ -45,7 +45,16 @@
     "imgsz": 320,
     "confianza": 0.5,
     "confianza_peaton": 0.3,
-    "cada_n_cuadros": 1
+    "cada_n_cuadros": 1,
+    "conf_min_por_clase": {
+      "alto": 0.75,
+      "avanzar": 0.6,
+      "izquierda": 0.6,
+      "derecha": 0.6
+    },
+    "y_min_base_senal": 0.35,
+    "margen_borde_superior_px": 2,
+    "max_relacion_alto_ancho": 2.0
   },
   "zonas": {
     "limite_izq": 0.33,
