@@ -195,6 +195,12 @@ class AgenteDecision:
         self.max_pasos_giro = max(1, int(cfg_avance.get("max_pasos_giro", 10)))
         self.min_pasos_giro = max(0, int(cfg_avance.get("min_pasos_giro", 2)))
         self.error_fin_giro = float(cfg_avance.get("error_fin_giro", 0.4))
+        # Giro de ~45° (pasos): pivote de EXACTAMENTE pasos_giro_45 pasos (se calibra en la pista)
+        # y luego recto hasta ver la guía (máx max_pasos_recto_tras_giro pasos)
+        self.giro_45 = bool(cfg_avance.get("giro_45_activado", False))
+        self.pasos_giro_45 = max(1, int(cfg_avance.get("pasos_giro_45", 3)))
+        self.max_pasos_recto_giro = max(1, int(cfg_avance.get("max_pasos_recto_tras_giro", 6)))
+        self.giro_pasos_recto = 0            # pasos rectos ya dados tras el pivote de 45°
         self.giro_pasos = 0                  # pasos de pivote ya dados en el GIRO_DIRIGIDO
         self.giro_modo_ruedas = "normal"     # pasos: "normal" / "cerrado" / "pivote" (pantalla y motivo)
         self._duracion_decision = None       # duración del paso que pide esta decisión (None = t_paso_s)
@@ -424,6 +430,8 @@ class AgenteDecision:
         if tipo == "giro":
             if self.giro_fase == "pivote":
                 self.giro_pasos += 1
+            elif self.giro_fase == "recto":
+                self.giro_pasos_recto += 1
             return
         if self.pasos_giro_restantes and estado == PREPARANDO_GIRO and num > self._giro_activado_en:
             self.pasos_giro_restantes -= 1
@@ -888,12 +896,19 @@ class AgenteDecision:
             self.giro_pausa_desde = None
             self.pedir_reinicio_carril = True       # olvidar la línea del camino viejo
             self.pd.reiniciar()
-            print(f"[GIRO] GIRO_DIRIGIDO {corto} por pivote: max {self.max_pasos_giro} pasos de {self.t_paso_giro:.2f} s")
+            if self.giro_45:
+                print(f"[GIRO] GIRO 45 {corto}: {self.pasos_giro_45} pasos de pivote de {self.t_paso_giro:.2f} s, "
+                      f"luego recto hasta ver la guia")
+            else:
+                print(f"[GIRO] GIRO_DIRIGIDO {corto} por pivote: max {self.max_pasos_giro} pasos de "
+                      f"{self.t_paso_giro:.2f} s")
         texto_estado = f"GIRO {corto} {self.giro_pasos}/{self.max_pasos_giro}"
         if self.solo_seguridad:
             # Cuadro tomado durante el pivote: el paso sigue (solo cuentan los cuadros de la PARADA)
             return Decision(self.ultimo_comando, GIRO_DIRIGIDO, "paso de giro en curso", 5, accion_giro,
                             texto_estado=texto_estado)
+        if self.giro_45:
+            return self._giro_45(p, ahora, lado, corto, accion_giro)
 
         carril = p.carril
         signo = 1.0 if lado == "derecha" else -1.0
@@ -928,10 +943,60 @@ class AgenteDecision:
                         f"Pivote a la {lado} paso {self.giro_pasos + 1}/{self.max_pasos_giro} ({nota})", 5,
                         accion_giro, texto_estado=f"GIRO {corto} {self.giro_pasos + 1}/{self.max_pasos_giro}")
 
+    def _giro_45(self, p, ahora, lado, corto, accion_giro):
+        """
+        Giro de ~45° hacia la señal (avance.giro_45_activado):
+          1. PIVOTE de exactamente pasos_giro_45 pasos de t_paso_giro_s (no se corta al ver
+             la guía: así el ángulo es siempre el mismo). Calibrar pasos_giro_45 en la pista.
+          2. RECTO (vel_paso en las dos ruedas) hasta ver la guía del lado de la señal o al
+             centro (error hacia el otro lado < error_fin_giro) -> LINEA. Tras
+             max_pasos_recto_tras_giro pasos sin verla: DETENER y LINEA PERDIDA.
+        """
+        n = self.pasos_giro_45
+        if self.giro_fase == "pivote":
+            if self.giro_pasos < n:
+                self._giro_en_decision = True
+                self._duracion_decision = self.t_paso_giro
+                ext, intr = self.exterior_pivote, self.interior_pivote
+                comando = Comando.mover(ext, intr) if lado == "derecha" else Comando.mover(intr, ext)
+                return Decision(comando, GIRO_DIRIGIDO,
+                                f"Giro 45 a la {lado}: pivote {self.giro_pasos + 1}/{n}", 5, accion_giro,
+                                texto_estado=f"GIRO45 {corto} {self.giro_pasos + 1}/{n}")
+            self.giro_fase = "recto"
+            self.giro_pasos_recto = 0
+            self.pd.reiniciar()
+            print(f"[GIRO] Giro 45 {corto}: {n} pasos de pivote dados, avanzo recto hasta ver la guia")
+
+        maximo = self.max_pasos_recto_giro
+        carril = p.carril
+        signo = 1.0 if lado == "derecha" else -1.0
+        error = carril.error_linea
+        if carril.linea_visible and error is not None and signo * error > -self.error_fin_giro:
+            print(f"[GIRO] Giro 45 {corto} terminado tras {self.giro_pasos_recto} paso(s) recto(s): "
+                  f"guia vista (error {error:+.2f}) -> LINEA")
+            self._fin_giro_dirigido(lado, ahora)
+            comando, texto = self._comando_carril(p, ahora)
+            return Decision(comando, self._estado_libre(ahora),
+                            f"Giro 45 a la {lado} terminado (guia error {error:+.2f}); {texto}", 5,
+                            self._accion_de_ruedas(comando))
+        if self.giro_pasos_recto >= maximo:
+            print(f"[GIRO] Giro 45 {corto}: {maximo} pasos rectos sin ver la guia -> LINEA PERDIDA, detenido")
+            self._fin_giro_dirigido(lado, ahora)
+            self.busq_agotada = True
+            return Decision(Comando.detener(), DETENIDO_SEGURIDAD,
+                            f"LINEA PERDIDA: tras el giro 45 a la {lado}, {maximo} pasos rectos sin ver la guia",
+                            5, "detener", texto_estado="LINEA PERDIDA")
+        self._giro_en_decision = True
+        nota = f"guia del otro lado (error {error:+.2f})" if carril.linea_visible and error is not None else "sin guia"
+        return Decision(Comando.mover(self.vel_paso, self.vel_paso), GIRO_DIRIGIDO,
+                        f"Giro 45 a la {lado}: recto {self.giro_pasos_recto + 1}/{maximo} ({nota})", 5, "avanzar",
+                        texto_estado=f"GIRO45 {corto} recto {self.giro_pasos_recto + 1}/{maximo}")
+
     def _fin_giro_dirigido(self, lado, ahora):
         self.direccion_giro = None
         self.giro_fase = None
         self.giro_pasos = 0
+        self.giro_pasos_recto = 0
         self.giro_pausa_desde = None
         self.ignorar_giro_hasta[lado] = ahora + self.cfg["tiempo_ignorar_giro_s"]
         self.confirmador_senales.limpiar()

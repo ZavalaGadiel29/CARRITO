@@ -284,12 +284,12 @@
   },
   "avance": {
     "modo_avance": "pasos",
-    "t_parada_s": 0.2,
-    "t_asentar_s": 0.08,
+    "t_parada_s": 0.3,
+    "t_asentar_s": 0.3,
     "t_paso_s": 0.15,
     "vel_paso": 140,
     "max_cambio_por_paso": 80,
-    "max_espera_cuadro_s": 0.6,
+    "max_espera_cuadro_s": 0.9,
     "pasos_antes_de_girar": 2,
     "pasos_antes_de_alto": 0,
     "max_dif_pasos": 160,
@@ -302,7 +302,10 @@
     "t_paso_giro_s": 0.15,
     "max_pasos_giro": 10,
     "min_pasos_giro": 2,
-    "error_fin_giro": 0.4
+    "error_fin_giro": 0.4,
+    "giro_45_activado": true,
+    "pasos_giro_45": 3,
+    "max_pasos_recto_tras_giro": 6
   },
   "busqueda_en_curva": {
     "activado": true,
