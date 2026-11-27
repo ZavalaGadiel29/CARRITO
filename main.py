@@ -41,7 +41,7 @@ from comunicacion import ClienteUDP, Comando
 from configuracion import cargar_config, guardar_config, obtener_clave_udp
 from decision import DETENIDO_SEGURIDAD, AgenteDecision, Decision, EntradaPercepcion
 from interfaz import NOMBRE_VENTANA, Calibrador, DatosPantalla, Interfaz
-from nube import ClienteNube
+from nube import ClienteNube, TraductorEventos
 from percepcion_opencv import ResultadoObstaculos, analizar_obstaculos, evaluar_calidad
 from registro import RegistroCSV, detecciones_a_texto
 from video import LectorVideo
@@ -162,6 +162,8 @@ def main():
 
     nube = ClienteNube(config["nube"], desactivado=args.sin_nube)
     nube.iniciar()
+    traductor_eventos = TraductorEventos()
+    evento_nube = None         # (senal, confianza, accion, modo) de la última decisión
 
     interfaz = Interfaz(config["interfaz"], config["zonas"], config["video"]["ancho"], config["video"]["alto"])
     calibrador = Calibrador(config, guardar)
@@ -340,11 +342,18 @@ def main():
                     pasos.aplicar_decision(decision, t_cuadro, time.monotonic())
                 else:
                     pasos.revisar_seguridad(decision, time.monotonic())
+                # Lo que va a la nube es la DECISIÓN (en pasos, la acción del paso)
+                evento_nube = traductor_eventos.traducir(decision)
 
-                # ==========================================================
-                # 4. NUBE (solo se encola; el hilo de la nube hace el resto)
-                # ==========================================================
-                nube.considerar_evento(decision.senal, decision.confianza, decision.accion_nube, decision.modo)
+            # ==========================================================
+            # 4. NUBE (solo se encola; el hilo de la nube hace el resto)
+            # ==========================================================
+            # Cada ciclo con la última decisión: así hay "latido" aunque la PARADA no decida.
+            # Las PARADAS del ciclo no cambian evento_nube; solo una detención real manda "detener".
+            if emergencia or (pasos is not None and pasos.sin_cuadro()):
+                evento_nube = TraductorEventos.detencion(modo="manual" if p.manual is not None else "autonomo")
+            if evento_nube is not None:
+                nube.considerar_evento(*evento_nube)
 
             # ==========================================================
             # 5. Métricas, pantalla y teclado

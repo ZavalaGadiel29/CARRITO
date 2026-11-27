@@ -7,8 +7,13 @@ Hace dos cosas, cada una en su propio HILO para no frenar el ciclo de visión:
 
 1. ENVÍO DE EVENTOS  ->  POST {api_url}/api/v1/eventos
    - El ciclo principal solo mete eventos en una COLA (instantáneo).
-   - Se manda un evento cuando cambia la acción o la señal, y cada 2 s
-     aunque no cambie nada (para que el dashboard vea que el carrito vive).
+   - Se manda un evento cuando cambia la acción o la señal (como máximo 1 cada
+     intervalo_minimo_eventos_s = 0.5 s), y cada 2 s aunque no cambie nada
+     ("latido", para que el dashboard vea que el carrito vive).
+   - El evento refleja la DECISIÓN (TraductorEventos): en avance por pasos, la
+     acción del paso (avanzar / girar_izq / girar_der). Las PARADAS del ciclo
+     no son decisiones y nunca se mandan como "detener"; "detener" es solo una
+     detención real (alto, peatón, obstáculo, línea perdida, emergencia...).
    - Formato exacto del contrato:
        {"carrito_id","fecha","senal","confianza","accion","modo"}
    - Sin internet: los eventos se guardan en pendientes.jsonl (uno por
@@ -38,7 +43,44 @@ SENALES = ("alto", "avanzar", "izquierda", "derecha", "ninguna", "peaton")
 ACCIONES = ("avanzar", "detener", "girar_izq", "girar_der")
 MODOS = ("autonomo", "manual")
 
+# Estados en los que un DETENER NO es una detención real sino una pausa de la maniobra
+# (la búsqueda en curva se queda quieta un cuadro para confirmar la guía).
+ESTADOS_PAUSA = ("BUSCANDO_LINEA",)
 
+
+class TraductorEventos:
+    """
+    Convierte una Decision (decision.py) en los datos del evento de la API:
+    (senal, confianza, accion, modo), siempre dentro del contrato.
+
+    - accion: la de la decisión (en pasos, la del paso: avanzar / girar_izq / girar_der).
+      Un DETENER que solo es una pausa de la maniobra (ESTADOS_PAUSA) repite la última
+      acción de movimiento. Las PARADAS del ciclo de pasos no llegan aquí (no son decisiones).
+    - senal: peatón -> "peaton"; sin señal -> "ninguna"; un obstáculo ya viene como
+      "ninguna" + "detener" (la API no tiene la señal "obstaculo").
+    """
+
+    def __init__(self):
+        self.ultima_accion_movimiento = "avanzar"
+
+    def traducir(self, decision):
+        senal = decision.senal if decision.senal in SENALES else "ninguna"
+        accion = decision.accion_nube if decision.accion_nube in ACCIONES else "detener"
+        if decision.comando.nombre == "DETENER":
+            if decision.estado in ESTADOS_PAUSA and not decision.mantener:
+                accion = self.ultima_accion_movimiento
+            else:
+                accion = "detener"
+        elif accion != "detener":
+            self.ultima_accion_movimiento = accion
+        modo = decision.modo if decision.modo in MODOS else "autonomo"
+        return senal, float(decision.confianza or 0.0), accion, modo
+
+    @staticmethod
+    def detencion(senal="ninguna", modo="autonomo"):
+        """Evento de una detención real que no pasó por el agente (emergencia, sin cuadros)."""
+        return (senal if senal in SENALES else "ninguna"), 0.0, "detener", \
+            (modo if modo in MODOS else "autonomo")
 
 
 class ClienteNube:
@@ -67,8 +109,7 @@ class ClienteNube:
 
         # Para decidir cuándo mandar un evento
         self._ultimo_evento = None        # (senal, accion, modo)
-        self._hora_ultimo_evento = 0.0
-        self._cambio_pendiente = False
+        self._hora_ultimo_evento = -1e9
 
         if not desactivado and not self.token:
             self.mensaje = "falta TOKEN_CARRITO en .env"
@@ -105,37 +146,38 @@ class ClienteNube:
     # ==================================================================
     # Lo que usa el programa principal
     # ==================================================================
-    def considerar_evento(self, senal, confianza, accion, modo):
+    def considerar_evento(self, senal, confianza, accion, modo, ahora=None):
         """
-        Se llama en cada cuadro. Decide si toca mandar un evento:
-        - cambió la señal, la acción o el modo, o
-        - pasaron 'intervalo_evento_s' (2 s) desde el último.
-        Para no saturar la API, entre dos eventos pasan al menos
-        'intervalo_minimo_eventos_s'; un cambio que llega antes se manda
-        en cuanto se cumple ese tiempo (con los datos más recientes).
+        Se llama en cada ciclo con la última decisión (TraductorEventos). Manda un evento si:
+        - la señal, la acción o el modo son distintos a los del último evento mandado y
+          ya pasaron 'intervalo_minimo_eventos_s' (0.5 s) desde ese evento, o
+        - pasaron 'intervalo_evento_s' (2 s) sin mandar nada ("latido").
+        Un cambio que llega antes de los 0.5 s se manda en cuanto se cumplen (con los
+        datos más recientes); si para entonces ya volvió a lo mismo, no se repite.
+        Devuelve True si se encoló un evento.
         """
         if self.desactivado:
-            return
-        ahora = time.monotonic()
+            return False
+        if ahora is None:
+            ahora = time.monotonic()
         clave = (senal, accion, modo)
-        if clave != self._ultimo_evento:
-            self._cambio_pendiente = True
         transcurrido = ahora - self._hora_ultimo_evento
-        toca = (self._cambio_pendiente and transcurrido >= self.cfg["intervalo_minimo_eventos_s"]) \
-            or transcurrido >= self.cfg["intervalo_evento_s"]
-        if toca:
-            self.registrar(senal, confianza, accion, modo)
-            self._ultimo_evento = clave
-            self._hora_ultimo_evento = ahora
-            self._cambio_pendiente = False
+        cambio = clave != self._ultimo_evento
+        toca = (cambio and transcurrido >= float(self.cfg.get("intervalo_minimo_eventos_s", 0.5))) \
+            or transcurrido >= float(self.cfg.get("intervalo_evento_s", 2.0))
+        if not toca or not self.registrar(senal, confianza, accion, modo):
+            return False
+        self._ultimo_evento = clave
+        self._hora_ultimo_evento = ahora
+        return True
 
     def registrar(self, senal, confianza, accion, modo):
         """Arma el evento con el formato exacto del contrato y lo mete a la cola."""
         if self.desactivado:
-            return
+            return False
         if senal not in SENALES or accion not in ACCIONES or modo not in MODOS:
             print(f"[NUBE] Evento fuera de contrato, no se envía: {senal} {accion} {modo}")
-            return
+            return False
         evento = {
             "carrito_id": self.carrito_id,
             "fecha": datetime.now().isoformat(timespec="seconds"),
@@ -148,6 +190,7 @@ class ClienteNube:
             self._cola.put_nowait(evento)
         except queue.Full:
             self.descartados += 1
+        return True
 
     def control_manual(self):
         """
