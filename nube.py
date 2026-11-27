@@ -67,7 +67,7 @@ class TraductorEventos:
         senal = decision.senal if decision.senal in SENALES else "ninguna"
         accion = decision.accion_nube if decision.accion_nube in ACCIONES else "detener"
         if decision.comando.nombre == "DETENER":
-            if decision.estado in ESTADOS_PAUSA and not decision.mantener:
+            if decision.estado in ESTADOS_PAUSA or getattr(decision, "pausa", False):
                 accion = self.ultima_accion_movimiento
             else:
                 accion = "detener"

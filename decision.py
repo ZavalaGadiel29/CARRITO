@@ -123,6 +123,7 @@ class Decision:
     texto_estado: str = ""           # texto para la pantalla (ej. "GIRO_DIRIGIDO IZQ 2.1 s"); "" = estado
     mantener: bool = False           # imagen borrosa en movimiento: se repite el último comando
     duracion_paso: Optional[float] = None   # avance por pasos: duración del paso (None = t_paso_s)
+    pausa: bool = False              # pasos: DETENER que solo espera otro cuadro (no es detención real)
 
 
 # ======================================================================
@@ -614,6 +615,15 @@ class AgenteDecision:
             motivo = "Paro de emergencia (ESPACIO)"
         elif not p.video_ok:
             motivo = p.motivo_video or "Video perdido"
+        elif (not p.imagen_confiable and borrosa and self.modo_pasos and not self.solo_seguridad
+              and ahora - self.borrosa_desde <= float(self.cfg_calidad.get("max_borrosa_s", 1.0))):
+            # Pasos, cuadro de la PARADA borroso: el carrito está quieto, así que el cuadro se tomó
+            # aún en movimiento (retraso del video). NO se repite el último comando (antes repetía
+            # pivotes a ciegas): se espera otro cuadro. Si sigue borrosa > max_borrosa_s, DETENER real.
+            return Decision(Comando.detener(), self.estado,
+                            f"{p.motivo_imagen or 'Imagen borrosa'} en la PARADA: espero otro cuadro "
+                            f"({ahora - self.borrosa_desde:.1f} s)", 1, "detener",
+                            texto_estado="ESPERO CUADRO NITIDO", pausa=True)
         elif not p.imagen_confiable:
             # Borrosa mientras se mueve (es por el movimiento): NO detiene, se mantiene el
             # último comando. Solo se detiene si sigue borrosa más de max_borrosa_s.
@@ -1205,16 +1215,18 @@ class AgenteDecision:
                 vel_izq, vel_der = self.pd.calcular(carril.error, ahora, base=base,
                                                     angulo=self._angulo_guia(carril),
                                                     max_cambio=self.max_cambio_pd, max_dif=self.max_dif_pd)
-                vel_izq, vel_der = self._ruedas_pasos(carril.error, vel_izq, vel_der)
+                vel_izq, vel_der = self._ruedas_pasos(carril.error, vel_izq, vel_der, fresca=False)
                 self.ultimo_mover = Comando.mover(vel_izq, vel_der)
                 return self.ultimo_mover, (f"Linea predicha {carril.segundos_sin_linea:.1f} s "
                                            f"(error {carril.error:+.2f}, vel {base:.0f}{self._texto_modo_ruedas()})")
             base = self.vel_paso if self.modo_pasos else None   # None = velocidad_base
             vel_izq, vel_der = self.pd.calcular(carril.error, ahora, base=base, angulo=self._angulo_guia(carril),
                                                 max_cambio=self.max_cambio_pd, max_dif=self.max_dif_pd)
-            vel_izq, vel_der = self._ruedas_pasos(carril.error, vel_izq, vel_der)
+            vel_izq, vel_der = self._ruedas_pasos(carril.error, vel_izq, vel_der, fresca=carril.linea_visible)
             self.ultimo_mover = Comando.mover(vel_izq, vel_der)
-            return self.ultimo_mover, f"Siguiendo carril (error {carril.error:+.2f}{self._texto_modo_ruedas()})"
+            texto_mem = "" if carril.linea_visible else f", memoria {carril.segundos_sin_linea:.1f} s"
+            return self.ultimo_mover, (f"Siguiendo carril (error {carril.error:+.2f}"
+                                       f"{self._texto_modo_ruedas()}{texto_mem})")
 
         self.cuadros_sin_carril += 1
         self.pd.reiniciar()
@@ -1239,7 +1251,7 @@ class AgenteDecision:
             return Comando.detener(), "Carril perdido: busqueda agotada, detenido"
         return Comando.detener(), "Carril perdido: detenido"
 
-    def _ruedas_pasos(self, error, vel_izq, vel_der):
+    def _ruedas_pasos(self, error, vel_izq, vel_der, fresca=True):
         """
         Modo pasos: con base vel_paso (160) el giro cerrado del PD casi no se nota (la rueda
         interior no baja de ~100). Según |error| de la guía en este cuadro (nítido):
@@ -1249,6 +1261,11 @@ class AgenteDecision:
         error > 0: la guía está a la derecha -> la rueda izquierda es la exterior.
         """
         if not self.modo_pasos:
+            return vel_izq, vel_der
+        if not fresca:
+            # La guía NO se vio en este cuadro (memoria o predicción): ese error es de ANTES del
+            # último paso. Repetir el pivote con él hacía girar en círculos: solo el PD suave.
+            self.giro_modo_ruedas = "normal"
             return vel_izq, vel_der
         magnitud = abs(error)
         if magnitud > self.umbral_pivote_pasos:
